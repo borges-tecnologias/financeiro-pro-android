@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<!-- Motor de exportação do site (export-pro.js + export-charts.js) rodando dentro do app.
+     As bibliotecas ficam no APK, então PDF e Excel são gerados offline. -->
+<script src="jspdf.umd.min.js"></script>
+<script src="jspdf.plugin.autotable.min.js"></script>
+<script src="exceljs.min.js"></script>
+<script src="export-charts.js"></script>
+<script src="export-pro.js"></script>
+<script>
+(function () {
+    let pending = null; // { resolve, reject } da exportação em andamento
+
+    function toBase64(blob) {
+        return new Promise((ok, fail) => {
+            const r = new FileReader();
+            r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, ''));
+            r.onerror = () => fail(r.error);
+            r.readAsDataURL(blob);
+        });
+    }
+    function deliver(name, mime, blob) {
+        toBase64(blob).then((b64) => {
+            AndroidExport.done(name, mime, b64);
+            if (pending) { pending.resolve(); pending = null; }
+        });
+    }
+
+    // PDF: jsPDF chama doc.save(nome) — capturamos o arquivo em vez de baixar
+    window.jspdf.jsPDF.API.save = function (name) {
+        deliver(name || 'Relatorio.pdf', 'application/pdf', this.output('blob'));
+        return this;
+    };
+
+    // Excel: export-pro cria um <a download> com blob: URL e clica nele
+    const origClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+        if (this.download && this.href.startsWith('blob:')) {
+            const name = this.download, href = this.href;
+            fetch(href).then((r) => r.blob()).then((b) => deliver(name,
+                b.type || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', b));
+            return;
+        }
+        return origClick.call(this);
+    };
+
+    window.showToast = function (msg, type) {
+        if (type === 'error') AndroidExport.fail(String(msg));
+    };
+
+    window.runExport = function (format, cfg) {
+        new Promise((resolve, reject) => {
+            pending = { resolve, reject };
+            const fn = format === 'excel' ? window.ExportPro.excel : window.ExportPro.pdf;
+            Promise.resolve(fn(cfg)).catch(reject);
+        }).catch((e) => AndroidExport.fail(String((e && e.message) || e)));
+    };
+
+    window.addEventListener('error', (e) => AndroidExport.fail(String(e.message)));
+    AndroidExport.ready();
+})();
+</script>
+</head>
+<body></body>
+</html>
